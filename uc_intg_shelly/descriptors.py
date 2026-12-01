@@ -49,6 +49,7 @@ P_BUTTON = "button"
 P_SELECT = "select"
 P_MEDIA = "media_player"
 P_IR = "ir_emitter"
+P_NUMBER = "number"
 
 # Sensor device classes (ucapi sensor.DeviceClasses values).
 DC_CUSTOM = "custom"
@@ -149,6 +150,10 @@ def resolve(root: Any, path: Path) -> Any:
         if node is None:
             return None
     return node
+
+
+def _is_num(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def _uid(*parts: Any) -> str:
@@ -445,6 +450,14 @@ def build_rpc_descriptors(
             unit = str(((cfg(key).get("meta") or {}).get("ui") or {}).get("unit") or "")
             out.append(_sensor(_uid(key), name, [key, "value"], DC_CUSTOM, unit,
                                fmt=None if comp == "number" else "text"))
+            lo, hi = cfg(key).get("min"), cfg(key).get("max")
+            if comp == "number" and _is_num(lo) and _is_num(hi) and hi > lo:
+                ui = (cfg(key).get("meta") or {}).get("ui") or {}
+                step = ui.get("step")
+                out.append({"p": P_NUMBER, "uid": _uid(key, "set"), "name": f"{name} Set", "kind": "rpc_number",
+                            "cid": cid, "path": [key, "value"], "min": lo, "max": hi,
+                            "step": step if _is_num(step) and step > 0 else 1, "unit": unit,
+                            "slider": view(key) == "slider"})
 
         elif comp == "script" and cid is not None:
             sname = cfg(key).get("name") or f"Script {cid}"

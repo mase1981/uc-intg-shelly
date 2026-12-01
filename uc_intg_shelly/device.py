@@ -58,6 +58,8 @@ class ShellyDevice(PollingDevice):
         super().__init__(device_config, poll_interval=poll, **kwargs)
         self._device_config = device_config
         self._connect_lock: asyncio.Lock = asyncio.Lock()
+        self._lifecycle_lock: asyncio.Lock = asyncio.Lock()
+        self._initialized: bool = False
         self._state: str = STATE_UNAVAILABLE
         self._gen1: Gen1Client | None = None
         self._rpc: RpcClient | None = None
@@ -120,7 +122,19 @@ class ShellyDevice(PollingDevice):
             on_notify=self._on_notify,
         )
 
+    async def connect(self) -> bool:
+        async with self._lifecycle_lock:
+            return await super().connect()
+
     async def establish_connection(self) -> None:
+        try:
+            await self._initialize()
+        except Exception as err:  # pylint: disable=broad-exception-caught
+            _LOG.warning("[%s] Device unreachable, will keep retrying: %s", self.log_id, err)
+            self._state = STATE_UNAVAILABLE
+            self.push_update()
+
+    async def _initialize(self) -> None:
         async with self._connect_lock:
             await self._close_clients()
             cfg = self._device_config
@@ -139,6 +153,7 @@ class ShellyDevice(PollingDevice):
                 self.firmware = str((self.config_data.get("fw") or "") if isinstance(self.config_data, dict) else "")
 
         self._state = STATE_ON
+        self._initialized = True
         await self._refresh_descriptors()
         self._update_poll_interval()
         self.push_update()
@@ -178,13 +193,15 @@ class ShellyDevice(PollingDevice):
             self._gen1 = None
 
     async def disconnect(self) -> None:
-        for task in (self._cover_task, self._ws_check_task):
-            if task is not None and not task.done():
-                task.cancel()
-        async with self._connect_lock:
-            await self._close_clients()
-        self._state = STATE_UNAVAILABLE
-        await super().disconnect()
+        async with self._lifecycle_lock:
+            for task in (self._cover_task, self._ws_check_task):
+                if task is not None and not task.done():
+                    task.cancel()
+            async with self._connect_lock:
+                await self._close_clients()
+            self._state = STATE_UNAVAILABLE
+            self._initialized = False
+            await super().disconnect()
 
     def _any_cover_moving(self) -> bool:
         if self.is_rpc:
@@ -208,7 +225,10 @@ class ShellyDevice(PollingDevice):
 
     async def poll_device(self) -> None:
         try:
-            await self.refresh()
+            if self._initialized:
+                await self.refresh()
+            else:
+                await self._initialize()
             if self._state != STATE_ON:
                 _LOG.info("[%s] Device is reachable again", self.log_id)
             self._state = STATE_ON

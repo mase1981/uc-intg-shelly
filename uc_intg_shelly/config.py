@@ -25,6 +25,7 @@ class ShellyConfig:
     mac: str = ""
     auth_domain: str = ""
     descriptors: list[dict] = field(default_factory=list)
+    use_webview: bool = False
 
 
 class ShellyConfigManager(BaseConfigManager[ShellyConfig]):

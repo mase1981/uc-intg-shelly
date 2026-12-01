@@ -30,6 +30,7 @@ class ShellySetupFlow(BaseSetupFlow[ShellyConfig]):
         self._devices: list[dict[str, str]] = []
         self._username: str = ""
         self._password: str = ""
+        self._use_webview: bool = False
 
     def get_manual_entry_form(self) -> RequestUserInput:
         return RequestUserInput(
@@ -49,6 +50,8 @@ class ShellySetupFlow(BaseSetupFlow[ShellyConfig]):
                 {"id": "username", "label": {"en": "Username (Gen1 only, optional)"},
                  "field": {"text": {"value": ""}}},
                 {"id": "password", "label": {"en": "Password (optional)"}, "field": {"password": {"value": ""}}},
+                {"id": "use_webview", "label": {"en": "Add web UI entity (Remote firmware 2.14.0 or newer)"},
+                 "field": {"checkbox": {"value": False}}},
             ],
         )
 
@@ -56,6 +59,7 @@ class ShellySetupFlow(BaseSetupFlow[ShellyConfig]):
         host = str(input_values.get("host", "") or "").strip()
         self._username = str(input_values.get("username", "") or "").strip()
         self._password = str(input_values.get("password", "") or "")
+        self._use_webview = str(input_values.get("use_webview", "false")).lower() == "true"
 
         if host:
             port = 80
@@ -155,6 +159,7 @@ class ShellySetupFlow(BaseSetupFlow[ShellyConfig]):
             mac=mac,
             auth_domain=auth_domain,
             descriptors=descriptors,
+            use_webview=self._use_webview,
         )
 
     async def _query_gen1(self, host: str, port: int, info: dict[str, Any], mac: str) -> ShellyConfig:
@@ -182,6 +187,7 @@ class ShellySetupFlow(BaseSetupFlow[ShellyConfig]):
             model=model,
             mac=mac,
             descriptors=descriptors,
+            use_webview=self._use_webview,
         )
 
 

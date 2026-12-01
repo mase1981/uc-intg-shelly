@@ -30,6 +30,8 @@ All mains-powered Shelly devices on your local network:
 - **🚨 Binary sensors** - door/window, motion, flood, smoke, gas, vibration, presence, inputs, overheating/overpower/overvoltage/overcurrent, cloud connection, restart required and firmware update available.
 - **🔘 Buttons** - reboot, firmware update, virtual buttons, cover/TRV calibration, smoke alarm mute.
 - **📋 Selects** - virtual enum components and Gen1 RGB light effects.
+- **🔢 Numbers** - virtual number components as sliders or steppers (requires Remote firmware 2.14.0 or newer).
+- **🌐 Web UI** - optional web view of the device's own web interface, enabled with a checkbox during setup (requires Remote firmware 2.14.0 or newer).
 - **🎵 Media player** - Shelly Wall Display (XL) playback, volume, artwork, and browsing of radio favourites and audio files.
 - **📡 IR emitter** - devices exposing `IR.EmitRaw` can send PRONTO codes from the Remote (experimental).
 - **🎮 Remote entity** - every output, cover and button as simple commands (`SWITCH_0_ON`, `COVER_0_OPEN`, `ALL_OFF` ...) with UI pages for activities and macros.
@@ -114,6 +116,8 @@ Each device creates the entities it supports, for example:
 | **Sensors** | Power, energy, voltage, current, temperature, humidity, battery, door/window, motion, flood, smoke ... |
 | **Buttons** | Reboot, firmware update, virtual buttons, calibration |
 | **Select** | Virtual enum, Gen1 light effect |
+| **Number** | Virtual number component (Remote firmware 2.14.0 or newer) |
+| **Web view** (`<name> Web UI`) | Device web interface, off by default (Remote firmware 2.14.0 or newer) |
 | **Media Player** | Wall Display media |
 | **Remote** (`<name> Remote`) | All outputs as simple commands with UI pages |
 

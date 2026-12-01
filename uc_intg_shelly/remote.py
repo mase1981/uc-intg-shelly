@@ -7,6 +7,7 @@ for covers, one command per button (reboot, virtual buttons ...), media
 transport for Wall Displays and ``ALL_ON/ALL_OFF/ALL_TOGGLE`` for all outputs.
 """
 
+import asyncio
 import logging
 from typing import Any, Awaitable, Callable
 
@@ -236,14 +237,22 @@ class ShellyRemote(RemoteEntity):
                 await self._all(None)
                 return StatusCodes.OK
             if cmd_id == remote.Commands.SEND_CMD:
-                return await self._run(str(params.get("command", "")))
-            if cmd_id == remote.Commands.SEND_CMD_SEQUENCE:
-                for command in params.get("sequence", []) or []:
-                    status = await self._run(str(command))
-                    if status != StatusCodes.OK:
-                        return status
-                return StatusCodes.OK
-            return StatusCodes.NOT_IMPLEMENTED
+                commands = [str(params.get("command", ""))] * max(1, int(params.get("repeat", 1) or 1))
+            elif cmd_id == remote.Commands.SEND_CMD_SEQUENCE:
+                sequence = params.get("sequence", []) or []
+                if isinstance(sequence, str):
+                    sequence = sequence.split(",")
+                commands = [str(command).strip() for command in sequence]
+            else:
+                return StatusCodes.NOT_IMPLEMENTED
+            delay = int(params.get("delay", 0) or 0) / 1000
+            for index, command in enumerate(commands):
+                status = await self._run(command)
+                if status != StatusCodes.OK:
+                    return status
+                if delay and index < len(commands) - 1:
+                    await asyncio.sleep(delay)
+            return StatusCodes.OK
         except Exception as err:  # pylint: disable=broad-exception-caught
             _LOG.error("[%s] Remote command error (%s): %s", entity.id, cmd_id, err)
             return StatusCodes.SERVER_ERROR
