@@ -5,7 +5,7 @@ Two protocols are used, selected by the device generation:
 * **Gen1** - plain HTTP REST (``/status``, ``/settings``, ``/relay/0?turn=on`` ...)
   with optional HTTP Basic auth. Gen1 has no push over HTTP, so it is polled.
 * **Gen2 / Gen3 / Gen4** (Plus, Pro, Mini, Wall Display ...) - JSON-RPC 2.0 over
-  a WebSocket on ``ws://<host>/rpc``. The device pushes ``NotifyStatus`` /
+  a WebSocket on ``ws://<host>/rpc`` (``wss://`` when the device is set to HTTPS). The device pushes ``NotifyStatus`` /
   ``NotifyFullStatus`` / ``NotifyEvent`` frames to the connected client, which
   gives realtime updates. Password-protected devices use the in-band SHA-256
   digest scheme (the device answers 401 with a challenge, the call is re-sent
@@ -61,20 +61,45 @@ def _hex_hash(message: str) -> str:
 _HA2 = _hex_hash("dummy_method:dummy_uri")
 
 
-def _base_url(host: str, port: int) -> str:
-    return f"http://{host}" if int(port or 80) == 80 else f"http://{host}:{port}"
+def _base_url(host: str, port: int, tls: bool = False) -> str:
+    scheme, default = ("https", 443) if tls else ("http", 80)
+    return f"{scheme}://{host}" if int(port or default) == default else f"{scheme}://{host}:{port}"
 
 
-async def get_shelly_info(host: str, port: int = 80, timeout: float = HTTP_TIMEOUT) -> dict[str, Any]:
+def _verify_ssl(tls: bool) -> bool:
+    # Shelly devices serve self-signed certificates on the LAN.
+    return not tls
+
+
+async def probe_shelly(host: str, port: int | None = None, tls: bool | None = None) -> tuple[dict[str, Any], int, bool]:
+    """Find how to reach a Shelly: returns ``(info, port, tls)``, trying HTTP then HTTPS."""
+    if tls is None and port in (None, 80):
+        candidates = [(80, False), (443, True)]
+    elif tls is None:
+        candidates = [(port, port == 443), (port, port != 443)]
+    else:
+        candidates = [(port or (443 if tls else 80), tls)]
+    last_err: ShellyConnectionError | None = None
+    for cand_port, cand_tls in candidates:
+        try:
+            return await get_shelly_info(host, cand_port, tls=cand_tls), cand_port, cand_tls
+        except ShellyConnectionError as err:
+            last_err = err
+    raise last_err or ShellyConnectionError(f"Cannot reach Shelly at {host}")
+
+
+async def get_shelly_info(
+    host: str, port: int = 80, timeout: float = HTTP_TIMEOUT, tls: bool = False
+) -> dict[str, Any]:
     """Return the unauthenticated ``/shelly`` identification block.
 
     Gen2+ devices include ``gen`` (2, 3, 4); Gen1 devices do not. Raises
     :class:`ShellyConnectionError` if the host is not a reachable Shelly.
     """
-    url = f"{_base_url(host, port)}/shelly"
+    url = f"{_base_url(host, port, tls)}/shelly"
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session:
-            async with session.get(url) as response:
+            async with session.get(url, ssl=_verify_ssl(tls)) as response:
                 if response.status != 200:
                     raise ShellyConnectionError(f"{url} returned HTTP {response.status}")
                 data = await response.json(content_type=None)
@@ -99,9 +124,12 @@ def device_generation(info: dict[str, Any]) -> int:
 class Gen1Client:
     """HTTP client for one Gen1 Shelly device (single session per lifetime)."""
 
-    def __init__(self, host: str, port: int = 80, username: str = "", password: str = "") -> None:
+    def __init__(
+        self, host: str, port: int = 80, username: str = "", password: str = "", tls: bool = False
+    ) -> None:
         self.host = host
         self.port = port
+        self.tls = tls
         self._auth = aiohttp.BasicAuth(username or "admin", password) if password else None
         self._session: aiohttp.ClientSession | None = None
 
@@ -125,10 +153,10 @@ class Gen1Client:
         """GET ``/<path>`` and return the decoded JSON body."""
         await self.connect()
         assert self._session is not None
-        url = f"{_base_url(self.host, self.port)}/{path.lstrip('/')}"
+        url = f"{_base_url(self.host, self.port, self.tls)}/{path.lstrip('/')}"
         query = {k: _gen1_param(v) for k, v in (params or {}).items() if v is not None}
         try:
-            async with self._session.get(url, params=query, auth=self._auth) as response:
+            async with self._session.get(url, params=query, auth=self._auth, ssl=_verify_ssl(self.tls)) as response:
                 if response.status == 401:
                     raise ShellyAuthError("Gen1 device rejected the credentials")
                 if response.status != 200:
@@ -169,9 +197,11 @@ class RpcClient:
         password: str = "",
         auth_domain: str = "",
         on_notify: NotifyCallback | None = None,
+        tls: bool = False,
     ) -> None:
         self.host = host
         self.port = port
+        self.tls = tls
         self._password = password
         self._realm = auth_domain
         self._on_notify = on_notify
@@ -198,10 +228,10 @@ class RpcClient:
             return
         if self._session is None or self._session.closed:
             self._session = aiohttp.ClientSession()
-        url = f"ws://{self.host}:{self.port}/rpc"
+        url = f"{'wss' if self.tls else 'ws'}://{self.host}:{self.port}/rpc"
         try:
             self._ws = await asyncio.wait_for(
-                self._session.ws_connect(url, heartbeat=WS_HEARTBEAT), timeout=HTTP_TIMEOUT
+                self._session.ws_connect(url, heartbeat=WS_HEARTBEAT, ssl=_verify_ssl(self.tls)), timeout=HTTP_TIMEOUT
             )
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as err:
             raise ShellyConnectionError(f"WebSocket connect to {url} failed: {err}") from err

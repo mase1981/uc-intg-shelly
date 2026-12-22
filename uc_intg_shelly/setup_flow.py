@@ -14,7 +14,7 @@ from uc_intg_shelly.client import (
     ShellyAuthError,
     ShellyError,
     device_generation,
-    get_shelly_info,
+    probe_shelly,
 )
 from uc_intg_shelly.config import ShellyConfig
 from uc_intg_shelly.descriptors import build_gen1_descriptors, build_rpc_descriptors
@@ -62,11 +62,17 @@ class ShellySetupFlow(BaseSetupFlow[ShellyConfig]):
         self._use_webview = str(input_values.get("use_webview", "false")).lower() == "true"
 
         if host:
-            port = 80
+            tls: bool | None = None
+            lowered = host.lower()
+            if lowered.startswith(("http://", "https://")):
+                tls = lowered.startswith("https://")
+                host = host.split("://", 1)[1]
+            host = host.split("/", 1)[0]
+            port: int | None = None
             if ":" in host and not host.startswith("["):
                 host, _, port_str = host.rpartition(":")
-                port = int(port_str) if port_str.isdigit() else 80
-            return await self._build(host, port)
+                port = int(port_str) if port_str.isdigit() else None
+            return await self._build(host, port, tls)
 
         _LOG.info("Discovering Shelly devices on the network...")
         self._devices = await discovery.discover(timeout=6.0)
@@ -99,9 +105,9 @@ class ShellySetupFlow(BaseSetupFlow[ShellyConfig]):
         self._pending_device_config = await self._build(dev["host"], int(dev.get("port", 80) or 80))
         return None
 
-    async def _build(self, host: str, port: int) -> ShellyConfig:
+    async def _build(self, host: str, port: int | None, tls: bool | None = None) -> ShellyConfig:
         try:
-            info = await get_shelly_info(host, port)
+            info, port, tls = await probe_shelly(host, port, tls)
         except ShellyError as err:
             raise ValueError(
                 f"Could not reach a Shelly device at {host}. Check the IP address and make sure the "
@@ -112,9 +118,9 @@ class ShellySetupFlow(BaseSetupFlow[ShellyConfig]):
         mac = str(info.get("mac", "")).lower().replace(":", "")
         try:
             if gen >= 2:
-                config = await self._query_rpc(host, port, info, mac)
+                config = await self._query_rpc(host, port, tls, info, mac)
             else:
-                config = await self._query_gen1(host, port, info, mac)
+                config = await self._query_gen1(host, port, tls, info, mac)
         except ShellyAuthError as err:
             raise ValueError(
                 f"The Shelly device at {host} is password protected or the password is wrong. "
@@ -126,11 +132,11 @@ class ShellySetupFlow(BaseSetupFlow[ShellyConfig]):
                   len(config.descriptors) + 1)
         return config
 
-    async def _query_rpc(self, host: str, port: int, info: dict[str, Any], mac: str) -> ShellyConfig:
+    async def _query_rpc(self, host: str, port: int, tls: bool, info: dict[str, Any], mac: str) -> ShellyConfig:
         auth_domain = str(info.get("auth_domain") or info.get("id") or "")
         if info.get("auth_en") and not self._password:
             raise ShellyAuthError("Password required")
-        client = RpcClient(host, port, password=self._password, auth_domain=auth_domain)
+        client = RpcClient(host, port, password=self._password, auth_domain=auth_domain, tls=tls)
         try:
             await client.connect()
             dev_info = await client.call("Shelly.GetDeviceInfo") or {}
@@ -160,12 +166,13 @@ class ShellySetupFlow(BaseSetupFlow[ShellyConfig]):
             auth_domain=auth_domain,
             descriptors=descriptors,
             use_webview=self._use_webview,
+            use_tls=tls,
         )
 
-    async def _query_gen1(self, host: str, port: int, info: dict[str, Any], mac: str) -> ShellyConfig:
+    async def _query_gen1(self, host: str, port: int, tls: bool, info: dict[str, Any], mac: str) -> ShellyConfig:
         if info.get("auth") and not self._password:
             raise ShellyAuthError("Password required")
-        client = Gen1Client(host, port, self._username or "admin", self._password)
+        client = Gen1Client(host, port, self._username or "admin", self._password, tls)
         try:
             settings = await client.get_settings()
             status = await client.get_status()
@@ -188,6 +195,7 @@ class ShellySetupFlow(BaseSetupFlow[ShellyConfig]):
             mac=mac,
             descriptors=descriptors,
             use_webview=self._use_webview,
+            use_tls=tls,
         )
 
 

@@ -120,6 +120,7 @@ class ShellyDevice(PollingDevice):
             password=cfg.password,
             auth_domain=cfg.auth_domain,
             on_notify=self._on_notify,
+            tls=cfg.use_tls,
         )
 
     async def connect(self) -> bool:
@@ -146,7 +147,7 @@ class ShellyDevice(PollingDevice):
                 self.config_data = await self._rpc.call("Shelly.GetConfig") or {}
                 self.status = await self._rpc.call("Shelly.GetStatus") or {}
             else:
-                self._gen1 = Gen1Client(cfg.host, cfg.port, cfg.username, cfg.password)
+                self._gen1 = Gen1Client(cfg.host, cfg.port, cfg.username, cfg.password, cfg.use_tls)
                 await self._gen1.connect()
                 self.config_data = await self._gen1.get_settings()
                 self.status = await self._gen1.get_status()
@@ -261,7 +262,7 @@ class ShellyDevice(PollingDevice):
             async with self._connect_lock:
                 if self._gen1 is None:
                     cfg = self._device_config
-                    self._gen1 = Gen1Client(cfg.host, cfg.port, cfg.username, cfg.password)
+                    self._gen1 = Gen1Client(cfg.host, cfg.port, cfg.username, cfg.password, cfg.use_tls)
                 gen1 = self._gen1
             self.status = await gen1.get_status()
 
@@ -334,7 +335,7 @@ class ShellyDevice(PollingDevice):
         async with self._connect_lock:
             if self._gen1 is None:
                 cfg = self._device_config
-                self._gen1 = Gen1Client(cfg.host, cfg.port, cfg.username, cfg.password)
+                self._gen1 = Gen1Client(cfg.host, cfg.port, cfg.username, cfg.password, cfg.use_tls)
             gen1 = self._gen1
         result = await gen1.get(path, params)
         try:
